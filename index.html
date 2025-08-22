@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Student Uniform Orders</title>
+  <style>
+    body{font-family:Inter,Arial,Helvetica,sans-serif;max-width:900px;margin:28px auto;padding:16px;color:#222;}
+    h1{margin-bottom:6px}
+    .card{border:1px solid #e3e6ea;padding:18px;border-radius:8px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,0.04)}
+    label{display:block;margin-top:12px;font-weight:600}
+    select,input[type="number"],input[type="text"]{width:100%;padding:8px;margin-top:6px;border:1px solid #cfd6dd;border-radius:6px}
+    .items-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:10px}
+    .item{display:flex;flex-direction:column}
+    .row{display:flex;gap:10px;align-items:center}
+    button{background:#0b74de;color:#fff;padding:10px 16px;border:none;border-radius:6px;cursor:pointer;margin-top:14px}
+    .muted{color:#6b7280;font-size:13px}
+    .success{background:#ecfdf5;border:1px solid #86efac;padding:8px;border-radius:6px;margin-top:10px;color:#065f46}
+    .error{background:#ffefef;border:1px solid #fca5a5;padding:8px;border-radius:6px;margin-top:10px;color:#9b1c1c}
+  </style>
+</head>
+<body>
+  <h1>Student Uniform Orders</h1>
+  <div class="card">
+    <div id="status" class="muted">Loading students &amp; items...</div>
+
+    <label>Operator / Submitter (your name or email)</label>
+    <input id="submitter" type="text" placeholder="Operator name or email (optional)">
+
+    <label>Student</label>
+    <select id="studentSelect"><option value="">-- choose student --</option></select>
+
+    <label class="muted">Enter quantity for items needed (leave blank or 0 if not needed)</label>
+    <div id="items" class="items-grid"></div>
+
+    <button id="submitBtn">Submit Order</button>
+
+    <div id="message"></div>
+  </div>
+
+<script>
+  const WEB_APP_URL = "
+https://script.google.com/macros/s/AKfycbzSue49JJw3LNWiqT9se39rMBViEN_SiDAWLyjwYprOfIkD_q1wnkf6i66CNCB5dbcoLw/exec"; // e.g. https://script.google.com/macros/s/.../exec
+  const studentSelect = document.getElementById('studentSelect');
+  const itemsDiv = document.getElementById('items');
+  const status = document.getElementById('status');
+  const message = document.getElementById('message');
+  const submitBtn = document.getElementById('submitBtn');
+  const submitterInput = document.getElementById('submitter');
+
+  async function fetchJson(url) {
+    const res = await fetch(url, { method: 'GET' });
+    return res.json();
+  }
+
+  async function loadData() {
+    try {
+      status.textContent = "Loading students...";
+      const sResp = await fetchJson(WEB_APP_URL + "?action=students");
+      if (!sResp.ok) throw new Error(sResp.error || "Failed to load students");
+      const students = sResp.students;
+
+      // populate student dropdown
+      studentSelect.innerHTML = '<option value="">-- choose student --</option>';
+      students.forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = s.admNo + "||" + s.label; // send both admNo and label
+        opt.textContent = s.label;
+        studentSelect.appendChild(opt);
+      });
+
+      status.textContent = "Loading items...";
+      const iResp = await fetchJson(WEB_APP_URL + "?action=items");
+      if (!iResp.ok) throw new Error(iResp.error || "Failed to load items");
+      const items = iResp.items;
+
+      // build item quantity inputs
+      itemsDiv.innerHTML = "";
+      items.forEach(item => {
+        const wrapper = document.createElement('div');
+        wrapper.className = 'item card';
+        const label = document.createElement('label');
+        label.textContent = item;
+        const number = document.createElement('input');
+        number.type = 'number';
+        number.min = '0';
+        number.placeholder = '0';
+        number.dataset.item = item;
+        wrapper.appendChild(label);
+        wrapper.appendChild(number);
+        itemsDiv.appendChild(wrapper);
+      });
+
+      status.textContent = "Ready.";
+    } catch (err) {
+      status.textContent = "Error loading data: " + err.message;
+    }
+  }
+
+  function showMessage(text, type) {
+    message.innerHTML = "";
+    const div = document.createElement('div');
+    div.className = type === 'success' ? 'success' : 'error';
+    div.textContent = text;
+    message.appendChild(div);
+  }
+
+  submitBtn.addEventListener('click', async function() {
+    message.innerHTML = "";
+    const submitter = submitterInput.value.trim();
+    const studentVal = studentSelect.value;
+    if (!studentVal) { showMessage("Please choose a student.", "error"); return; }
+    const [admNo, label] = studentVal.split("||");
+    // gather items
+    const inputs = Array.from(itemsDiv.querySelectorAll('input[type="number"]'));
+    const items = inputs.map(i => ({ item: i.dataset.item, qty: (i.value === '') ? 0 : parseInt(i.value, 10) || 0}))
+                        .filter(it => it.qty > 0);
+    if (items.length === 0) { showMessage("Enter quantity for at least one item.", "error"); return; }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Submitting...";
+    try {
+      const payload = {
+        admNo: admNo.trim(),
+        student: label,
+        items: items,
+        submitter: submitter
+      };
+      const res = await fetch(WEB_APP_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json();
+      if (!json.ok) {
+        if (json.error === 'duplicate') {
+          showMessage("Duplicate: this student already has an order. (Server message)", "error");
+        } else {
+          showMessage("Error: " + (json.message || json.error), "error");
+        }
+      } else {
+        showMessage("Order submitted successfully.", "success");
+        // clear inputs
+        inputs.forEach(i => i.value = '');
+      }
+    } catch (err) {
+      showMessage("Submit failed: " + err.message, "error");
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Submit Order";
+    }
+  });
+
+  // initial load
+  loadData();
+</script>
+</body>
+</html>
